@@ -47,7 +47,7 @@ async function checkUrlRoom(){
  const p=new URLSearchParams(location.search),r=p.get("room")||p.get("");
  if(r&&/^\d{4}$/.test(r)){mode="multi";$("roomInput").value=r;openSetup("multi");$("setupStatus").textContent="공유받은 방 코드가 입력되었습니다."}
 }
-window.startSolo=()=>{playerName=cleanName();if(!playerName)return;mode="solo";round=0;score=0;show("game");startRoundLocal()};
+window.startSolo=()=>{playerName=cleanName();if(!playerName)return;mode="solo";round=0;score=0;soloSeen.clear();soloStats={correct:0,total:0,missed:{}};show("game");startRoundLocal()};
 window.createRoom=async()=>{
  if(!uid){setStatus("Firebase 인증 중입니다. 잠시 후 다시 눌러주세요.");return}
  playerName=cleanName();if(!playerName){setStatus("닉네임을 입력해주세요.");return}
@@ -122,9 +122,12 @@ const rules=[
  {id:"nearEnd",text:"5초가 끝나기 직전, 가능한 한 늦게 버튼을 누르세요.",kind:"press",min:4.90,max:5}
 ];
 
+const soloExtraRules=[{"id":"frTiming0","text":"0.60초부터 1.25초 사이에 버튼을 누르세요.","kind":"press","min":0.6,"max":1.25},{"id":"frTiming1","text":"0.79초부터 1.44초 사이에 버튼을 누르세요.","kind":"press","min":0.79,"max":1.44},{"id":"frTiming2","text":"0.98초부터 1.63초 사이에 버튼을 누르세요.","kind":"press","min":0.98,"max":1.63},{"id":"frTiming3","text":"1.17초부터 1.82초 사이에 버튼을 누르세요.","kind":"press","min":1.17,"max":1.82},{"id":"frTiming4","text":"1.36초부터 2.01초 사이에 버튼을 누르세요.","kind":"press","min":1.36,"max":2.01},{"id":"frTiming5","text":"1.55초부터 2.20초 사이에 버튼을 누르세요.","kind":"press","min":1.55,"max":2.2},{"id":"frTiming6","text":"1.74초부터 2.39초 사이에 버튼을 누르세요.","kind":"press","min":1.74,"max":2.39},{"id":"frTiming7","text":"1.93초부터 2.58초 사이에 버튼을 누르세요.","kind":"press","min":1.93,"max":2.58},{"id":"frTiming8","text":"2.12초부터 2.77초 사이에 버튼을 누르세요.","kind":"press","min":2.12,"max":2.77},{"id":"frTiming9","text":"2.31초부터 2.96초 사이에 버튼을 누르세요.","kind":"press","min":2.31,"max":2.96},{"id":"frTiming10","text":"2.50초부터 3.15초 사이에 버튼을 누르세요.","kind":"press","min":2.5,"max":3.15},{"id":"frTiming11","text":"2.69초부터 3.34초 사이에 버튼을 누르세요.","kind":"press","min":2.69,"max":3.34},{"id":"frTiming12","text":"2.88초부터 3.53초 사이에 버튼을 누르세요.","kind":"press","min":2.88,"max":3.53},{"id":"frTiming13","text":"3.07초부터 3.72초 사이에 버튼을 누르세요.","kind":"press","min":3.07,"max":3.72},{"id":"frTiming14","text":"3.26초부터 3.91초 사이에 버튼을 누르세요.","kind":"press","min":3.26,"max":3.91},{"id":"frTiming15","text":"3.45초부터 4.10초 사이에 버튼을 누르세요.","kind":"press","min":3.45,"max":4.1},{"id":"frTiming16","text":"3.64초부터 4.29초 사이에 버튼을 누르세요.","kind":"press","min":3.64,"max":4.29},{"id":"frTiming17","text":"3.83초부터 4.48초 사이에 버튼을 누르세요.","kind":"press","min":3.83,"max":4.48},{"id":"frTiming18","text":"4.02초부터 4.67초 사이에 버튼을 누르세요.","kind":"press","min":4.02,"max":4.67}];let soloSeen=new Set(),soloStats={correct:0,total:0,missed:{}};
 function makeRound(){
- let pool=shuffle([...rules]);
+ let pool=shuffle(mode==="solo"?[...rules,...soloExtraRules]:[...rules]);
+ if(mode==="solo"){if(soloSeen.size>=pool.length)soloSeen.clear();pool=pool.filter(x=>!soloSeen.has(x.id));}
  let r=pool.find(x=>!lastRoundData||x.id!==lastRoundData.id)||pool[0];
+ if(mode==="solo")soloSeen.add(r.id);
  return {...r,buttonText:r.kind==="dont"||r.id==="dontLate"||r.id==="dontMiddle"?"DON'T PRESS":"PRESS",
          spawnX:rand(5,70),spawnY:rand(5,70),secondX:rand(5,70),secondY:rand(5,70)};
 }
@@ -214,6 +217,7 @@ async function answer(pressed,timedOut=false){
    const bx=parseFloat(b?.style.left||0),by=parseFloat(b?.style.top||0);
    correct=pressed&&(bx<90||by<70||bx>z.clientWidth-245||by>z.clientHeight-165);
  }
+ if(mode==="solo"){soloStats.total++;if(correct)soloStats.correct++;else soloStats.missed[k]=(soloStats.missed[k]||0)+1;}
  if(correct){
    points=100+Math.max(0,Math.round((5-Math.abs(4.5-t))*20));
    score+=points;
@@ -288,6 +292,7 @@ async function finishSolo(){
  if(newBest)try{localStorage.setItem("formwheel_button_solo_best",String(score))}catch{}
  show("result");$("resultSummary").textContent=`총 ${totalRounds}라운드 · 최종 ${score}점 · 최고 ${Math.max(score,oldBest)}점${newBest?" 🏆 신기록!":""}`;
  $("resultList").innerHTML=`<div class="result-row"><b>🏆</b><b>${escapeHtml(playerName)}</b><strong>${score}점</strong></div>`;
+ const report=document.createElement('p');report.textContent='정확도 '+Math.round(100*soloStats.correct/Math.max(1,soloStats.total))+'% · '+soloStats.correct+'/'+soloStats.total+' 성공 · 솔로 규칙 '+(rules.length+soloExtraRules.length)+'종';$("resultList").append(report);const categories={press:'타이밍',dont:'누르지 않기',delay:'대기',moving:'이동',center:'중앙',edge:'가장자리',memoryPosition:'기억',twoStep:'두 번째 위치',sequence:'순서',count:'횟수',disappear:'재등장'};if(Object.keys(soloStats.missed).length){const misses=document.createElement('p');misses.textContent='연습 추천: '+Object.entries(soloStats.missed).sort((a,b)=>b[1]-a[1]).map(([k,v])=>(categories[k]||k)+' '+v+'회').join(' · ');$("resultList").append(misses);}
 }
 function finishMulti(results){
  clearInterval(timerId);show("result");let arr=Object.values(results||{}).sort((a,b)=>(b.score||0)-(a.score||0));
