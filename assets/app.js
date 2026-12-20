@@ -51,7 +51,7 @@ window.startSolo=()=>{playerName=cleanName();if(!playerName)return;mode="solo";r
 window.createRoom=async()=>{
  if(!uid){setStatus("Firebase 인증 중입니다. 잠시 후 다시 눌러주세요.");return}
  playerName=cleanName();if(!playerName){setStatus("닉네임을 입력해주세요.");return}
- host=true;
+ host=true;round=0;
  let created=false;
  for(let attempt=0;attempt<8&&!created;attempt++){
   room=randomCode();
@@ -61,7 +61,7 @@ window.createRoom=async()=>{
     return {status:"lobby",host:uid,createdAt:Date.now(),players:{[uid]:{name:playerName,score:0,joinedAt:Date.now()}}};
    },{applyLocally:false});
    created=result.committed;
-  }catch(e){setStatus("방 생성 실패: "+e.message);return;}
+  }catch(e){if(/permission.denied/i.test(e.code||e.message)&&attempt<7)continue;setStatus("방 생성 실패: "+e.message);return;}
  }
  if(!created){setStatus("사용 가능한 방 코드를 찾지 못했습니다. 다시 시도해주세요.");return;}
  watchLobby();history.replaceState({}, "", location.pathname+"?room="+room);show("lobby");
@@ -70,9 +70,9 @@ window.joinRoom=async()=>{
  if(!uid){setStatus("Firebase 인증 중입니다. 잠시 후 다시 눌러주세요.");return}
  playerName=cleanName();let r=($("roomInput").value||"").trim();
  if(!/^\d{4}$/.test(r)){setStatus("4자리 방 코드를 입력해주세요.");return}
- const snap=await get(ref(db,`${root}/${r}`));if(!snap.exists()){setStatus("방을 찾을 수 없습니다.");return}
- room=r;host=false;
- await update(ref(db,`${root}/${room}/players/${uid}`),{name:playerName,score:0,joinedAt:Date.now()});
+ try{await set(ref(db,`${root}/${r}/players/${uid}`),{name:playerName,score:0,joinedAt:Date.now()})}
+ catch(e){setStatus("참가 가능한 대기방인지 확인하세요. "+e.message);return}
+ room=r;host=false;round=0;
  watchLobby();history.replaceState({}, "", location.pathname+"?room="+room);show("lobby");
 };
 function watchLobby(){
@@ -92,8 +92,8 @@ function watchLobby(){
  });
  onDisconnect(ref(db,`${root}/${room}/players/${uid}`)).remove();
 }
-window.hostStartGame=async()=>{await update(roomRef(),{status:"playing",round:1,startedAt:Date.now(),roundData:null,answers:null});};
-window.leaveRoom=async()=>{if(room&&uid)await remove(ref(db,`${root}/${room}/players/${uid}`));room="";show("home");history.replaceState({}, "", location.pathname)};
+window.hostStartGame=async()=>{await update(roomRef(),{status:"playing",round:1,startedAt:Date.now()});};
+window.leaveRoom=async()=>{roomUnsub?.();gameUnsub?.();clearInterval(timerId);if(room&&uid)await remove(ref(db,`${root}/${room}/players/${uid}`));room="";show("home");history.replaceState({}, "", location.pathname)};
 window.copyRoomLink=async()=>{await navigator.clipboard.writeText(location.origin+location.pathname+"?room="+room);toast("방 주소를 복사했어요!")};
 
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -272,14 +272,12 @@ function calculateResults(players, answers){
 async function nextMulti(){
  if(!host||!room)return;
  const expectedRound=round;
- try{await runTransaction(roomRef(),d=>{
+ try{const target=roomRef(),d=(await get(target)).val();
   if(!d||d.status!=="playing"||Number(d.round)!==expectedRound)return;
   const ids=Object.keys(d.players||{}),answers=d.answers?.[expectedRound]||{};
   if(!ids.length||!ids.every(id=>answers[id]))return;
-  if(expectedRound>=totalRounds){d.status="result";d.results=calculateResults(d.players,d.answers);}
-  else {d.round=expectedRound+1;d.roundData=null;}
-  return d;
- },{applyLocally:false});}catch(e){toast("라운드 진행 실패: "+e.message);}
+  if(roomRef().toString()!==target.toString())return;
+  await update(target,expectedRound>=totalRounds?{status:"result",results:calculateResults(d.players,d.answers)}:{round:expectedRound+1,roundData:null});}catch(e){toast("라운드 진행 실패: "+e.message);}
 }
 async function getResults(){
  const d=(await get(roomRef())).val()||{};
